@@ -388,11 +388,11 @@ ieee802_1x_kay_set_principal_participant(
 	if (kay->principal_participant == participant)
 		return;
 
-	/* Only the key server can safely withdraw an uncommitted proposal.
-	 * A follower's candidate RX may already carry the server's traffic. */
+	/* Keep candidate RX across the move: local TX does not tell us
+	 * whether the peer is already using this SAK. */
 	if (participant && kay->principal_participant &&
-	    kay->principal_participant->is_key_server)
-		ieee802_1x_cp_abandon_latest_sak(kay->cp);
+	    kay->principal_participant->is_key_server && kay->new_key)
+		kay->new_key->carried_across_ca = true;
 
 	if (participant && kay->principal_participant) {
 		participant->to_use_sak = kay->principal_participant->to_use_sak;
@@ -2023,6 +2023,26 @@ ieee802_1x_kay_peer_is_elected_key_server(
 	struct ieee802_1x_kay_peer *cand);
 
 
+static bool ieee802_1x_kay_all_peers_on_old_sak(
+	struct ieee802_1x_mka_participant *participant, bool old_only)
+{
+	struct ieee802_1x_kay_peer *peer;
+	time_t now = time(NULL);
+
+	if (dl_list_empty(&participant->live_peers))
+		return false;
+
+	dl_list_for_each(peer, &participant->live_peers,
+			 struct ieee802_1x_kay_peer, list) {
+		if (!peer->old_sak_txed || peer->expire < now ||
+		    (old_only && peer->sa_an_mask != BIT(participant->kay->oan)))
+			return false;
+	}
+
+	return true;
+}
+
+
 /**
  * ieee802_1x_kay_decode_dist_sak_body -
  */
@@ -2164,16 +2184,10 @@ ieee802_1x_mka_decode_dist_sak_body(
 	ieee802_1x_cp_set_ciphersuite(kay->cp, cs->id);
 	ieee802_1x_cp_set_offset(kay->cp, body->confid_offset);
 	if (ieee802_1x_cp_sak_pending(kay->cp)) {
-		struct ieee802_1x_kay_peer *p;
-		bool old_tx = !dl_list_empty(&participant->live_peers);
-
 		/* Replacing uncommitted RX is safe only when every live peer's
 		 * current authenticated message still selects our old SAK.
 		 * Once local TX starts, finish that rollover instead. */
-		dl_list_for_each(p, &participant->live_peers,
-				 struct ieee802_1x_kay_peer, list)
-			old_tx &= p->old_sak_txed && p->expire >= time(NULL);
-		if (old_tx)
+		if (ieee802_1x_kay_all_peers_on_old_sak(participant, false))
 			ieee802_1x_cp_abandon_latest_sak(kay->cp);
 		if (ieee802_1x_cp_sak_pending(kay->cp)) {
 			wpa_printf(MSG_DEBUG,
@@ -2610,6 +2624,8 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	struct data_key *sa_key = NULL;
 	struct ieee802_1x_kay_peer *peer;
 	struct ieee802_1x_kay *kay = participant->kay;
+	bool lifetime_elapsed =
+		time(NULL) - kay->dist_time >= MKA_LIFE_TIME / 1000;
 	int ctx_len, ctx_offset;
 	u8 *context;
 	unsigned int key_len;
@@ -2618,9 +2634,19 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	u8 an;
 
 	if (ieee802_1x_cp_sak_pending(kay->cp)) {
-		wpa_printf(MSG_DEBUG,
-			   "KaY: Defer fresh SAK until installed rollover completes");
-		return -1;
+		/* If a peer still reports the candidate, let it finish rather
+		 * than starting a replacement on our own initiative. */
+		if (lifetime_elapsed && kay->new_key &&
+		    kay->new_key->carried_across_ca &&
+		    is_ki_equal(&kay->lki, &kay->new_key->key_identifier) &&
+		    ieee802_1x_kay_is_principal_participant(kay, participant) &&
+		    ieee802_1x_kay_all_peers_on_old_sak(participant, true))
+			ieee802_1x_cp_abandon_latest_sak(kay->cp);
+		if (ieee802_1x_cp_sak_pending(kay->cp)) {
+			wpa_printf(MSG_DEBUG,
+				   "KaY: Defer fresh SAK until installed rollover completes");
+			return -1;
+		}
 	}
 
 	/* check condition for generating a fresh SAK:
@@ -2642,7 +2668,7 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	 * here only check first item and ingore
 	 *   && (!dl_list_empty(&participant->potential_peers))) {
 	 */
-	if ((time(NULL) - kay->dist_time) < MKA_LIFE_TIME / 1000) {
+	if (!lifetime_elapsed) {
 		wpa_printf(MSG_ERROR,
 			   "KaY: Life time has not elapsed since prior SAK distributed");
 		return -1;

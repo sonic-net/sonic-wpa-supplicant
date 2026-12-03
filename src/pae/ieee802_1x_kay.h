@@ -77,6 +77,7 @@ struct data_key {
 	/* not defined data */
 	bool rx_latest;
 	bool tx_latest;
+	bool carried_across_ca;
 
 	int user;
 
