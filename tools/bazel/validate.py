@@ -120,9 +120,9 @@ def main():
                 and "0002-match-shared-output-sonames.patch" in libnl,
                 "Actual libnl repository lacks the reviewed owner interface")
         common = bazel("mod", "show_repo", "@sonic_swss_common")
-        require("sonic-swss-common@0.0.8-2a4ddd070edb719f2e969a880a5cfff711e64e72" in graph
-                and "http_archive(" in common and "2a4ddd070edb719f2e969a880a5cfff711e64e72" in common
-                and "sha256-Bi3nkgbIWBIOdmTd2b/erRW73UEqFpxLuS7Okh7o5YU=" in common,
+        require("sonic-swss-common@0.0.9-3caa533cb5c66366cf63949204dcdb0b1edfcf96" in graph
+                and "http_archive(" in common and "3caa533cb5c66366cf63949204dcdb0b1edfcf96" in common
+                and "sha256-krgzDA0zTE0MAnrJUwGugYcigi8QsoJEKGqG+055/vo=" in common,
                 "Common differs from the registered owner source")
         fips = bazel("mod", "show_repo", "@sonic_fips")
         require("sonic-fips@1.11.0-2ed0920f2fea7940f4b2b7f5c37e51e225eb1ea6" in graph
