@@ -19,6 +19,7 @@ variables:
 
 jobs:
 - job:
+  condition: and(succeeded(), not(startsWith(variables['Build.SourceBranch'], 'refs/heads/gh-readonly-queue/master/')))
   displayName: "amd64"
   pool:
     vmImage: 'ubuntu-22.04'
@@ -88,6 +89,7 @@ jobs:
     displayName: "Archive sonic wpa supplicant debian packages"
 
 - job:
+  condition: and(succeeded(), not(startsWith(variables['Build.SourceBranch'], 'refs/heads/gh-readonly-queue/master/')))
   timeoutInMinutes: 240
   displayName: "arm64"
   pool: sonicso1ES-arm64
@@ -158,6 +160,7 @@ jobs:
 
 
 - job:
+  condition: and(succeeded(), not(startsWith(variables['Build.SourceBranch'], 'refs/heads/gh-readonly-queue/master/')))
   timeoutInMinutes: 240
   displayName: "armhf"
   pool: sonicso1ES-armhf
@@ -225,3 +228,13 @@ jobs:
   - publish: $(System.DefaultWorkingDirectory)/
     artifact: sonic-wpa-supplicant.armhf
     displayName: "Archive sonic wpa supplicant debian packages"
+
+- job: MergeQueue
+  displayName: Merge queue acknowledgement
+  condition: startsWith(variables['Build.SourceBranch'], 'refs/heads/gh-readonly-queue/master/')
+  pool: server
+  timeoutInMinutes: 5
+  steps:
+  - task: Delay@1
+    inputs:
+      delayForMinutes: '0'
