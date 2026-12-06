@@ -25,12 +25,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           config-file: ./.github/codeql/codeql-config.yml
           languages: python
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: /language:python
 
@@ -99,7 +99,7 @@ jobs:
           # Batch exits in the foreground and retains the on-disk action cache;
           # PID1 in the job container does not reliably reap daemon servers.
       - name: Initialize traced C++ analysis
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           config-file: ./.github/codeql/codeql-config.yml
           languages: cpp
@@ -117,7 +117,7 @@ jobs:
             --noremote_accept_cached --noremote_upload_local_results \
             --disk_cache= --remote_cache= --remote_executor=
       - name: Analyze compiled C++
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           category: /language:cpp
       - name: Require extracted WPA and SONiC driver definitions
