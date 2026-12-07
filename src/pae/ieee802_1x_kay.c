@@ -406,6 +406,7 @@ ieee802_1x_kay_set_principal_participant(
 	 * re-promoted, the stale request would rekey a CA that has not settled.
 	 * The incoming principal arms its own in reconcile_principal(). */
 	if (kay->principal_participant) {
+		ieee802_1x_cp_cancel_transmit_timeout(kay->cp);
 		kay->principal_participant->new_sak = false;
 		kay->principal_participant->to_dist_sak = false;
 	}

@@ -79,6 +79,7 @@ struct ieee802_1x_cp_sm {
 	/* private */
 	u32 transmit_when;
 	u32 transmit_delay;
+	bool transmit_cancelled;
 	u32 retire_when;
 	u32 retire_delay;
 
@@ -258,8 +259,10 @@ SM_STATE(CP, RECEIVING)
 					  sm->ltx, sm->lrx);
 	sm->transmit_when = sm->transmit_delay;
 	eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout, sm, NULL);
-	eloop_register_timeout(sm->transmit_when / 1000, 0,
-			       ieee802_1x_cp_transmit_when_timeout, sm, NULL);
+	if (!sm->transmit_cancelled)
+		eloop_register_timeout(sm->transmit_when / 1000, 0,
+				       ieee802_1x_cp_transmit_when_timeout,
+				       sm, NULL);
 	/* the electedSelf have been set before CP entering to RECEIVING
 	 * but the CP will transmit from RECEIVING to READY under
 	 * the !electedSelf when KaY is not key server */
@@ -405,7 +408,8 @@ SM_STEP(CP)
 		else if (!sm->elected_self)
 			SM_ENTER(CP, READY);
 		else if (sm->elected_self &&
-		    (sm->all_receiving || !sm->controlled_port_enabled))
+		    (sm->all_receiving || !sm->controlled_port_enabled ||
+		     (!sm->transmit_cancelled && !sm->transmit_when)))
 			SM_ENTER(CP, TRANSMIT);
 		break;
 
@@ -490,7 +494,8 @@ struct ieee802_1x_cp_sm * ieee802_1x_cp_sm_init(struct ieee802_1x_kay *kay)
 	sm->cipher_suite = kay->macsec_cs_id;
 	sm->cipher_offset = kay->macsec_confidentiality;
 	sm->confidentiality_offset = sm->cipher_offset;
-	sm->transmit_delay = MKA_LIFE_TIME;
+	/* Leave time for peer expiry and principal reconciliation. */
+	sm->transmit_delay = 2 * MKA_LIFE_TIME;
 	sm->retire_delay = MKA_SAK_RETIRE_TIME;
 	sm->CP_state = CP_BEGIN;
 	sm->changed = false;
@@ -644,6 +649,17 @@ void ieee802_1x_cp_signal_newsak(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 	sm->new_sak = true;
+	sm->transmit_cancelled = false;
+}
+
+
+void ieee802_1x_cp_cancel_transmit_timeout(void *cp_ctx)
+{
+	struct ieee802_1x_cp_sm *sm = cp_ctx;
+
+	/* The proposal may still be queued and not have armed its timer. */
+	sm->transmit_cancelled = true;
+	eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout, sm, NULL);
 }
 
 
@@ -774,7 +790,7 @@ void ieee802_1x_cp_sm_step(void *cp_ctx)
 	 * pending callback covers every change accumulated until it runs.
 	 * Re-arming on each call let a burst of sm_step() invocations
 	 * perpetually push the 0 s timeout back, starving an already-latched
-	 * all_receiving until the ~6 s transmit_when failsafe.
+	 * all_receiving until the transmit_when failsafe.
 	 */
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
