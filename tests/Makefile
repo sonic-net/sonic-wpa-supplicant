@@ -3,7 +3,7 @@ ALL=test-base64 test-md4 test-milenage \
 	test-sha1 \
 	test-https test-https_server \
 	test-sha256 test-aes test-x509v3 test-list test-rc4 \
-	test-macsec_cp_wedge test-macsec_status
+	test-macsec_cp_wedge test-macsec_unknown_ckn test-macsec_status
 
 include ../src/build.rules
 
@@ -50,6 +50,12 @@ LLIBS += -lrt
 # stubbed deps, needs no extra libraries.
 test-macsec_cp_wedge: test-macsec_cp_wedge.c
 	$(CC) $(CFLAGS) -o $@ $<
+
+# MACsec unknown-CKN drop regression test. Self-contained: it #includes the KaY
+# module and stubs its SecY/CP/eloop/crypto/l2_packet dependencies, so it needs
+# no libraries -- only the source headers.
+test-macsec_unknown_ckn: test-macsec_unknown_ckn.c ../src/pae/ieee802_1x_kay.c
+	$(CC) $(CFLAGS) -I../src -I../src/utils -DCONFIG_MACSEC -DIEEE8021X_EAPOL -o $@ $<
 
 # Link the production status formatter and discard unrelated KaY functions.
 test-macsec_status: test-macsec_status.c ../src/pae/ieee802_1x_kay.c \
@@ -103,6 +109,7 @@ run-tests: $(ALL)
 	./test-sha1
 	./test-sha256
 	./test-macsec_cp_wedge
+	./test-macsec_unknown_ckn
 	@echo
 	@echo All tests completed successfully.
 
