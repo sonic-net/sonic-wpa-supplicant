@@ -8,6 +8,8 @@
 
 #include "utils/includes.h"
 
+#include <inttypes.h>
+
 #include "utils/common.h"
 #include "utils/eloop.h"
 #include "common/defs.h"
@@ -79,6 +81,7 @@ struct ieee802_1x_cp_sm {
 	/* private */
 	u32 transmit_when;
 	u32 transmit_delay;
+	bool transmit_cancelled;
 	u32 retire_when;
 	u32 retire_delay;
 
@@ -258,8 +261,10 @@ SM_STATE(CP, RECEIVING)
 					  sm->ltx, sm->lrx);
 	sm->transmit_when = sm->transmit_delay;
 	eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout, sm, NULL);
-	eloop_register_timeout(sm->transmit_when / 1000, 0,
-			       ieee802_1x_cp_transmit_when_timeout, sm, NULL);
+	if (!sm->transmit_cancelled)
+		eloop_register_timeout(sm->transmit_when / 1000, 0,
+				       ieee802_1x_cp_transmit_when_timeout,
+				       sm, NULL);
 	/* the electedSelf have been set before CP entering to RECEIVING
 	 * but the CP will transmit from RECEIVING to READY under
 	 * the !electedSelf when KaY is not key server */
@@ -296,14 +301,8 @@ SM_STATE(CP, TRANSMIT)
 SM_STATE(CP, TRANSMITTING)
 {
 	SM_ENTRY(CP, TRANSMITTING);
-	/* The key server holds the old SA until every live peer has moved its
-	 * transmit to the new SAK (the all_transmitting gate in SM_STEP), so
-	 * retire_when is only a long failsafe for a live peer that never
-	 * confirms. A non key server cannot observe all_transmitting and keeps
-	 * the stock short timer. */
-	sm->retire_when = sm->orx ?
-		(sm->elected_self ? MKA_SAK_RETIRE_FAILSAFE_TIME :
-		 sm->retire_delay) : 0;
+	/* Both roles retain old RX until exact peer TX confirmation. */
+	sm->retire_when = sm->orx ? MKA_SAK_RETIRE_FAILSAFE_TIME : 0;
 	sm->otx = false;
 	ieee802_1x_kay_set_old_sa_attr(sm->kay, sm->oki, sm->oan,
 				       sm->otx, sm->orx);
@@ -411,29 +410,34 @@ SM_STEP(CP)
 		else if (!sm->elected_self)
 			SM_ENTER(CP, READY);
 		else if (sm->elected_self &&
-		    (sm->all_receiving || !sm->controlled_port_enabled ||
-		     !sm->transmit_when))
+			 (sm->all_receiving || !sm->controlled_port_enabled ||
+			  (!sm->transmit_cancelled && !sm->transmit_when))) {
+			if (!sm->all_receiving && sm->controlled_port_enabled)
+				wpa_printf(MSG_WARNING,
+					   "CP: %s: TX fallback timer expired; forcing TX "
+					   "(old_an=%u old_kn=%" PRIu32
+					   " new_an=%u new_kn=%" PRIu32 ")",
+					   sm->kay->if_name, sm->oan,
+					   sm->oki ? sm->oki->kn : 0, sm->lan,
+					   sm->lki ? sm->lki->kn : 0);
 			SM_ENTER(CP, TRANSMIT);
+		}
 		break;
 
 	case CP_TRANSMIT:
-		/* Escape on new SAK or connectivity change so the CP cannot
-		 * wedge here when usingTransmitSA never asserts. Mirrors
-		 * CP_RECEIVING / CP_READY. */
-		if (sm->new_sak || changed_connect(sm))
+		/* Preserve teardown recovery without rolling back selected TX. */
+		if (changed_connect(sm))
 			SM_ENTER(CP, ABANDON);
 		else if (sm->using_transmit_sa)
 			SM_ENTER(CP, TRANSMITTING);
+		else if (sm->new_sak &&
+			 !ieee802_1x_kay_tx_sak_in_use(sm->kay, sm->lki))
+			SM_ENTER(CP, ABANDON);
 		break;
 
 	case CP_TRANSMITTING:
-		/* Retire the old SA once every live peer has advanced its
-		 * transmit to the latest SAK, so a slow peer's old RX SA is not
-		 * torn down while still in use. new_sak must also break out:
-		 * this is the only state with no path back to RECEIVE, and the
-		 * key server distributes regardless of CP state, so waiting on
-		 * the failsafe would leave the next SAK with no receive SA. */
-		if (sm->all_transmitting || !sm->retire_when || sm->new_sak ||
+		/* A queued rekey must not retire an RX SA still used by a peer. */
+		if (sm->all_transmitting || !sm->retire_when ||
 		    changed_connect(sm))
 			SM_ENTER(CP, RETIRE);
 		break;
@@ -501,7 +505,8 @@ struct ieee802_1x_cp_sm * ieee802_1x_cp_sm_init(struct ieee802_1x_kay *kay)
 	sm->cipher_suite = kay->macsec_cs_id;
 	sm->cipher_offset = kay->macsec_confidentiality;
 	sm->confidentiality_offset = sm->cipher_offset;
-	sm->transmit_delay = MKA_LIFE_TIME;
+	/* Leave time for peer expiry and principal reconciliation. */
+	sm->transmit_delay = 2 * MKA_LIFE_TIME;
 	sm->retire_delay = MKA_SAK_RETIRE_TIME;
 	sm->CP_state = CP_BEGIN;
 	sm->changed = false;
@@ -527,6 +532,7 @@ static void ieee802_1x_cp_step_run(struct ieee802_1x_cp_sm *sm)
 	enum cp_states prev_state;
 	int i;
 
+	ieee802_1x_kay_update_sak_use(sm->kay);
 	for (i = 0; i < 100; i++) {
 		prev_state = sm->CP_state;
 		SM_STEP_RUN(CP);
@@ -654,6 +660,17 @@ void ieee802_1x_cp_signal_newsak(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 	sm->new_sak = true;
+	sm->transmit_cancelled = false;
+}
+
+
+void ieee802_1x_cp_cancel_transmit_timeout(void *cp_ctx)
+{
+	struct ieee802_1x_cp_sm *sm = cp_ctx;
+
+	/* The proposal may still be queued and not have armed its timer. */
+	sm->transmit_cancelled = true;
+	eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout, sm, NULL);
 }
 
 
@@ -722,8 +739,12 @@ void ieee802_1x_cp_abandon_latest_sak(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
+	if (sm->new_sak && !sm->lki && sm->oki && sm->otx) {
+		ieee802_1x_kay_delete_sas(sm->kay, &sm->distributed_ki);
+		sm->new_sak = false;
+	}
 	if ((sm->CP_state == CP_RECEIVE ||
-	     sm->CP_state == CP_RECEIVING) &&
+	     sm->CP_state == CP_RECEIVING || sm->CP_state == CP_READY) &&
 	    sm->lki && !sm->ltx && sm->oki && sm->otx) {
 		/* Keep the old SAK active if a peer missed DistSAK on CA change. */
 		eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout,
@@ -731,6 +752,23 @@ void ieee802_1x_cp_abandon_latest_sak(void *cp_ctx)
 		SM_ENTER(CP, ABANDON);
 		ieee802_1x_cp_sm_step(sm);
 	}
+}
+
+
+bool ieee802_1x_cp_sak_pending(void *cp_ctx)
+{
+	struct ieee802_1x_cp_sm *sm = cp_ctx;
+
+	if (sm->new_sak)
+		return true;
+	/* Preserve the teardown recovery from CP_TRANSMIT: no installed TX
+	 * path means a new SAK must still be able to break the wedge. */
+	if (changed_connect(sm) ||
+	    (sm->CP_state == CP_TRANSMIT && !sm->using_transmit_sa &&
+	     !ieee802_1x_kay_tx_sak_in_use(sm->kay, sm->lki)))
+		return false;
+
+	return sm->lki != NULL;
 }
 
 
@@ -763,7 +801,7 @@ void ieee802_1x_cp_sm_step(void *cp_ctx)
 	 * pending callback covers every change accumulated until it runs.
 	 * Re-arming on each call let a burst of sm_step() invocations
 	 * perpetually push the 0 s timeout back, starving an already-latched
-	 * all_receiving until the ~6 s transmit_when failsafe.
+	 * all_receiving until the transmit_when failsafe.
 	 */
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
@@ -780,6 +818,11 @@ static void ieee802_1x_cp_retire_when_timeout(void *eloop_ctx,
 					      void *timeout_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = eloop_ctx;
+
+	if (sm->CP_state == CP_TRANSMITTING && sm->orx &&
+	    !sm->all_transmitting)
+		wpa_printf(MSG_WARNING,
+			   "CP: Peer TX confirmation timed out; retiring old SAK");
 	sm->retire_when = 0;
 	ieee802_1x_cp_step_run(sm);
 }

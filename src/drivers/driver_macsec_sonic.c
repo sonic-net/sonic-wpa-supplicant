@@ -706,7 +706,7 @@ static int macsec_sonic_delete_receive_sa(void *priv, struct receive_sa *sa)
         APP_MACSEC_INGRESS_SA_TABLE_NAME,
         key);
     free(key);
-    if (ret == SONIC_DB_SUCCESS && sa->enable_receive)
+    if (ret == SONIC_DB_SUCCESS)
     {
         char * key = CREATE_SA_KEY(drv->ifname, sa, STATE_DB_SEPARATOR);
         ret = sonic_db_wait(
