@@ -385,7 +385,9 @@ ieee802_1x_kay_set_principal_participant(
 {
 	struct ieee802_1x_kay_peer *peer;
 
-	if (kay->principal_participant == participant)
+	struct ieee802_1x_mka_participant *previous = kay->principal_participant;
+
+	if (previous == participant)
 		return;
 
 	/* Keep candidate RX across the move: local TX does not tell us
@@ -423,13 +425,12 @@ ieee802_1x_kay_set_principal_participant(
 		}
 	}
 	kay->principal_changed = true;
-	if (participant) {
-		wpa_printf(MSG_DEBUG,
-			   "KaY: principal participant (CP owner) set to CKN %s",
-			   ckn_txt(&participant->ckn));
-	} else {
-		wpa_printf(MSG_DEBUG, "KaY: principal participant cleared");
-	}
+	wpa_printf(MSG_INFO,
+		   "KaY: %s: Principal CA changed (from=%s to=%s)",
+		   kay->if_name,
+		   !previous ? "none" : previous->is_primary ? "primary" : "fallback",
+		   !participant ? "none" :
+		   participant->is_primary ? "primary" : "fallback");
 }
 
 
@@ -3152,6 +3153,7 @@ static void ieee802_1x_delete_transmit_sa(struct ieee802_1x_kay *kay,
  * ieee802_1x_kay_select_principal - Choose which CA should own the CP
  *
  * First match wins:
+ *   0. Keep a viable fallback in charge of its own unfinished rekey.
  *   1. We are key server on a CA with live peers - that CA, primary preferred.
  *   2. We are not key server - the CA we are receiving SAKs on, i.e. the
  *      incumbent, while it still has live peers.
@@ -3190,6 +3192,21 @@ ieee802_1x_kay_select_principal(struct ieee802_1x_kay *kay)
 			key_server = p;
 		if (!live || p->is_primary)
 			live = p;
+	}
+
+	if (key_server && key_server->is_primary && cur && !cur->is_primary &&
+	    cur->active && cur->is_elected && cur->is_key_server &&
+	    kay->new_key && !kay->new_key->carried_across_ca &&
+	    os_memcmp(kay->new_key->key_identifier.mi, cur->mi, MI_LEN) == 0 &&
+	    ieee802_1x_cp_sak_pending(kay->cp)) {
+		struct ieee802_1x_kay_peer *peer;
+		time_t now = time(NULL);
+
+		dl_list_for_each(peer, &cur->live_peers,
+				 struct ieee802_1x_kay_peer, list) {
+			if (peer->expire >= now)
+				return cur;
+		}
 	}
 
 	if (key_server)
@@ -3464,6 +3481,16 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 			dl_list_del(&peer->list);
 			os_free(peer);
 		}
+	}
+
+	/* A deferred primary return need not produce another live-peer edge. */
+	if (!lp_changed && !participant->is_primary &&
+	    ieee802_1x_kay_is_principal_participant(kay, participant)) {
+		struct ieee802_1x_mka_participant *want =
+			ieee802_1x_kay_select_principal(kay);
+
+		if (want && want->is_primary)
+			ieee802_1x_kay_reconcile_principal(kay);
 	}
 
 	/* Ownership is otherwise only recomputed on live-peer edges, and a peer

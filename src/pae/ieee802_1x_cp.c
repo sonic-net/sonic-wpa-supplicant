@@ -8,6 +8,8 @@
 
 #include "utils/includes.h"
 
+#include <inttypes.h>
+
 #include "utils/common.h"
 #include "utils/eloop.h"
 #include "common/defs.h"
@@ -408,9 +410,18 @@ SM_STEP(CP)
 		else if (!sm->elected_self)
 			SM_ENTER(CP, READY);
 		else if (sm->elected_self &&
-		    (sm->all_receiving || !sm->controlled_port_enabled ||
-		     (!sm->transmit_cancelled && !sm->transmit_when)))
+			 (sm->all_receiving || !sm->controlled_port_enabled ||
+			  (!sm->transmit_cancelled && !sm->transmit_when))) {
+			if (!sm->all_receiving && sm->controlled_port_enabled)
+				wpa_printf(MSG_WARNING,
+					   "CP: %s: TX fallback timer expired; forcing TX "
+					   "(old_an=%u old_kn=%" PRIu32
+					   " new_an=%u new_kn=%" PRIu32 ")",
+					   sm->kay->if_name, sm->oan,
+					   sm->oki ? sm->oki->kn : 0, sm->lan,
+					   sm->lki ? sm->lki->kn : 0);
 			SM_ENTER(CP, TRANSMIT);
+		}
 		break;
 
 	case CP_TRANSMIT:
