@@ -1,5 +1,5 @@
 ## Merge queue CI
-
+# dummy change
 `.github/workflows/merge-queue.yml` reuses `bazel.yml`
 on `merge_group` events for `master`. The stable `Bazel merge queue`
 check passes immediately on PRs, so the existing PR Bazel checks remain
