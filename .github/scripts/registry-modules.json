@@ -1,0 +1,17 @@
+{
+  "sonic-wpa-supplicant": {
+    "repository": "sonic-net/sonic-wpa-supplicant",
+    "branch": "master",
+    "workflow": ".github/workflows/bazel.yml",
+    "adapter": "reviewed",
+    "architectures": [
+      "amd64"
+    ],
+    "legacy_repository": "securely1g/sonic-wpa-supplicant",
+    "mode": "native",
+    "patches": [
+      "0001-stamp-registry-module-version.patch"
+    ],
+    "overlay": []
+  }
+}
