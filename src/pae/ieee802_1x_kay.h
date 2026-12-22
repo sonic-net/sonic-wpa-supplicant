@@ -303,6 +303,8 @@ struct ieee802_1x_mka_participant *
 ieee802_1x_kay_get_primary_participant(struct ieee802_1x_kay *kay);
 void ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay,
 			       struct mka_key_name *ckn);
+int ieee802_1x_kay_request_mka_delete(struct ieee802_1x_kay *kay,
+				     struct mka_key_name *ckn);
 void ieee802_1x_kay_mka_participate(struct ieee802_1x_kay *kay,
 				    struct mka_key_name *ckn,
 				    bool status);

@@ -135,6 +135,8 @@ struct ieee802_1x_mka_participant {
 	bool to_dist_sak;
 	bool to_use_sak;
 	bool new_sak;
+	bool delete_pending;
+	struct os_reltime delete_requested;
 
 	bool advised_desired;
 	enum macsec_cap advised_capability;

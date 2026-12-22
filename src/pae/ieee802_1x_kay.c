@@ -33,6 +33,9 @@
 #define MAX_TOLERANT_PACKET_LOSS 0x0000000040000000ULL
 
 #define MKA_ALIGN_LENGTH(len) (((len) + 0x3) & ~0x3)
+#define MKA_DELETE_WAIT_SECONDS \
+	((2 * MKA_LIFE_TIME + MKA_SAK_RETIRE_FAILSAFE_TIME + \
+	  MKA_HELLO_TIME) / 1000)
 
 /* IEEE Std 802.1X-2010, Table 9-1 - MKA Algorithm Agility */
 #define MKA_ALGO_AGILITY_2009 { 0x00, 0x80, 0xC2, 0x01 }
@@ -3362,6 +3365,26 @@ ieee802_1x_kay_peer_sci_live_on_sibling(struct ieee802_1x_kay *kay,
 }
 
 
+static bool ieee802_1x_kay_draining_rekey(
+	struct ieee802_1x_mka_participant *participant, time_t now)
+{
+	struct ieee802_1x_kay *kay = participant->kay;
+	struct ieee802_1x_kay_peer *peer;
+
+	if (!participant->active ||
+	    !ieee802_1x_kay_is_principal_participant(kay, participant) ||
+	    !kay->oki.kn || !ieee802_1x_cp_sak_pending(kay->cp))
+		return false;
+
+	dl_list_for_each(peer, &participant->live_peers,
+			 struct ieee802_1x_kay_peer, list) {
+		if (peer->expire >= now)
+			return true;
+	}
+	return false;
+}
+
+
 /**
  * ieee802_1x_participant_timer -
  */
@@ -3471,6 +3494,24 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 		}
 	}
 
+	if (participant->delete_pending) {
+		struct os_reltime now_rel;
+
+		if (!ieee802_1x_kay_draining_rekey(participant, now)) {
+			ieee802_1x_kay_delete_mka(kay, &participant->ckn);
+			return;
+		}
+		if (os_get_reltime(&now_rel) < 0 ||
+		    os_reltime_expired(&now_rel, &participant->delete_requested,
+				       MKA_DELETE_WAIT_SECONDS)) {
+			wpa_printf(MSG_WARNING,
+				   "KaY: %s: Removing deleted MKA after SAK didnt settle",
+				   kay->if_name);
+			ieee802_1x_kay_delete_mka(kay, &participant->ckn);
+			return;
+		}
+	}
+
 	dl_list_for_each_safe(peer, pre_peer, &participant->potential_peers,
 			      struct ieee802_1x_kay_peer, list) {
 		if (now > peer->expire) {
@@ -3523,7 +3564,7 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 	     !ieee802_1x_kay_is_principal_participant(kay, participant))) {
 		participant->new_sak = false;
 		participant->to_dist_sak = false;
-	} else if (participant->new_sak &&
+	} else if (!participant->delete_pending && participant->new_sak &&
 		   !ieee802_1x_kay_generate_new_sak(participant)) {
 		/* Cleared only once a SAK is actually generated:
 		 * generate_new_sak() fails transiently while the shared
@@ -4828,6 +4869,32 @@ ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay, struct mka_key_name *ckn)
 	os_memset(&participant->kek, 0, sizeof(participant->kek));
 	os_memset(&participant->ick, 0, sizeof(participant->ick));
 	os_free(participant);
+}
+
+
+int ieee802_1x_kay_request_mka_delete(struct ieee802_1x_kay *kay,
+				     struct mka_key_name *ckn)
+{
+	struct ieee802_1x_mka_participant *participant;
+
+	participant = ieee802_1x_kay_get_participant(kay, ckn->name, ckn->len);
+	if (participant && participant->delete_pending)
+		return 0;
+	if (!participant ||
+	    !ieee802_1x_kay_draining_rekey(participant, time(NULL))) {
+		ieee802_1x_kay_delete_mka(kay, ckn);
+		return 0;
+	}
+	if (os_get_reltime(&participant->delete_requested) < 0) {
+		wpa_printf(MSG_ERROR,
+			   "KaY: %s: Could not queue planned MKA removal",
+			   kay->if_name);
+		return -1;
+	}
+	participant->delete_pending = true;
+	wpa_printf(MSG_INFO, "KaY: %s: Planned MKA removal waiting for rekey",
+		   kay->if_name);
+	return 0;
 }
 
 
