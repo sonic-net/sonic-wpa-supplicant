@@ -77,6 +77,7 @@ struct data_key {
 	/* not defined data */
 	bool rx_latest;
 	bool tx_latest;
+	bool carried_across_ca;
 
 	int user;
 
@@ -266,6 +267,9 @@ struct ieee802_1x_kay {
 	 * CAs that see that peer (see struct receive_sc::refcnt). */
 	struct transmit_sc *txsc;
 	struct dl_list rxsc_list;
+	/* CP's installed SAKs outlive any CA that authenticated them. */
+	struct dl_list sak_list;
+	struct data_key *new_key;
 
 	struct ieee802_1x_cp_sm *cp;
 
@@ -299,10 +303,15 @@ struct ieee802_1x_mka_participant *
 ieee802_1x_kay_get_primary_participant(struct ieee802_1x_kay *kay);
 void ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay,
 			       struct mka_key_name *ckn);
+int ieee802_1x_kay_request_mka_delete(struct ieee802_1x_kay *kay,
+				     struct mka_key_name *ckn);
 void ieee802_1x_kay_mka_participate(struct ieee802_1x_kay *kay,
 				    struct mka_key_name *ckn,
 				    bool status);
 int ieee802_1x_kay_new_sak(struct ieee802_1x_kay *kay);
+bool ieee802_1x_kay_tx_sak_in_use(struct ieee802_1x_kay *kay,
+				const struct ieee802_1x_mka_ki *ki);
+void ieee802_1x_kay_update_sak_use(struct ieee802_1x_kay *kay);
 int ieee802_1x_kay_change_cipher_suite(struct ieee802_1x_kay *kay,
 				       unsigned int cs_index);
 

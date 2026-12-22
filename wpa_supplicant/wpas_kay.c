@@ -535,8 +535,8 @@ int wpas_macsec_add_mka(struct wpa_supplicant *wpa_s, const u8 *ckn,
 /**
  * wpas_macsec_del_mka - Runtime-remove a preshared MKA participant
  *
- * Removes the MKA participant identified by @ckn. If it was the CP owner, the
- * KaY re-runs its election so a surviving CA takes over the controlled port.
+ * Requests removal of the MKA participant identified by @ckn. A live CP owner
+ * with a pending rekey may be removed later by its hello timer.
  */
 int wpas_macsec_del_mka(struct wpa_supplicant *wpa_s, const u8 *ckn,
 			size_t ckn_len)
@@ -558,7 +558,5 @@ int wpas_macsec_del_mka(struct wpa_supplicant *wpa_s, const u8 *ckn,
 	ckn_s.len = ckn_len;
 	os_memcpy(ckn_s.name, ckn, ckn_len);
 
-	ieee802_1x_kay_delete_mka(wpa_s->kay, &ckn_s);
-
-	return 0;
+	return ieee802_1x_kay_request_mka_delete(wpa_s->kay, &ckn_s);
 }
